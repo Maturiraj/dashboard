@@ -36,6 +36,7 @@ export default function DashboardHub() {
   const [sims, setSims] = useState([])
   const [chapters, setChapters] = useState([])
   const [loadError, setLoadError] = useState(false)
+  const [tjedniGreska, setTjedniGreska] = useState(false)
   const [loading, setLoading] = useState(true)
 
   /* ─── Auth guard (defense-in-depth; proxy.js je primarni) ─── */
@@ -103,6 +104,7 @@ export default function DashboardHub() {
       setWeeks(weeksData)
       setProgressLog(logData || [])
       setSims(simData || [])
+      setTjedniGreska(Boolean(weeksError))
       setLoadError(Boolean(planError || weeksError || simError || chapterError))
       setChapters(chapterData || [])
       setLoading(false)
@@ -113,6 +115,8 @@ export default function DashboardHub() {
 
   /* ─── Derivacije ─── */
   const nextWeek = useMemo(() => weeks.find(w => !w.completed) || null, [weeks])
+  // Plan bez ijednog tjedna nema što pratiti; neučitani tjedni nisu isto što i nepostojeći.
+  const imaPlan = Boolean(plan) && (tjedniGreska || weeks.length > 0)
 
   const planPct = useMemo(() => {
     if (!weeks.length) return 0
@@ -194,9 +198,9 @@ export default function DashboardHub() {
           {/* Plan učenja */}
           <HubCard
             icon="📅" title="Plan učenja" accent="var(--blue)"
-            onClick={() => router.push(plan ? '/plan-ucenja/dashboard' : '/plan-ucenja')}
+            onClick={() => router.push(imaPlan ? '/plan-ucenja/dashboard' : '/plan-ucenja')}
           >
-            {plan ? (
+            {imaPlan ? (
               nextWeek ? (
                 <>
                   <div style={{ fontSize: 13, color: 'var(--text)', fontWeight: 600 }}>
@@ -205,13 +209,15 @@ export default function DashboardHub() {
                   <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>{nextWeek.topic}</div>
                   <Bar pct={planPct} />
                 </>
+              ) : tjedniGreska ? (
+                <div style={{ fontSize: 13, color: 'var(--muted)' }}>Tjedni plana nisu učitani.</div>
               ) : (
                 <div style={{ fontSize: 13, color: 'var(--green)', fontWeight: 600 }}>✓ Sve tjedne odradio. Bravo!</div>
               )
             ) : (
-              <div style={{ fontSize: 13, color: 'var(--muted)' }}>Još nemaš plan — kreiraj ga u par koraka.</div>
+              <div style={{ fontSize: 13, color: 'var(--muted)' }}>{plan ? 'Plan još nema tjedana — izradi ga ponovno.' : 'Još nemaš plan — kreiraj ga u par koraka.'}</div>
             )}
-            <CardCta label={plan ? 'Otvori plan →' : 'Kreiraj plan →'} />
+            <CardCta label={imaPlan ? 'Otvori plan →' : 'Kreiraj plan →'} />
           </HubCard>
 
           {/* Simulator */}
