@@ -45,7 +45,11 @@ describe('sastaviDanas', () => {
     const [tema] = sastaviDanas({ sada: SADA, pokusaji, razradaTema: true }).zadaci
     expect(tema).toMatchObject({ vrsta: 'tema', naslov: 'Matematika: Geometrija' })
     expect(tema.razlog).toContain('2 od 8 pitanja')
-    const [bez] = sastaviDanas({ sada: SADA, pokusaji }).zadaci
+    const besplatno = sastaviDanas({ sada: SADA, pokusaji })
+    expect(besplatno.temaUzStandard).toBe('Matematika')
+    expect(JSON.stringify(besplatno)).not.toContain('Geometrija')
+    expect(sastaviDanas({ sada: SADA, pokusaji: [pokusaj('mat', 55)] }).temaUzStandard).toBeNull()
+    const [bez] = besplatno.zadaci
     expect(bez.vrsta).toBe('ispit')
     expect(bez.razlog).not.toContain('pitanja')
   })

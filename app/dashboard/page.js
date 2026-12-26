@@ -26,7 +26,7 @@ function subjLabel(code) {
 
 export default function DashboardHub() {
   const router = useRouter()
-  const { user, planType, isPro, isPaid, loading: authLoading } = useAuth()
+  const { user, planType, isPro, isPaid, planResolved, loading: authLoading } = useAuth()
   const supabase = createClient()
 
   const [plan, setPlan] = useState(null)
@@ -187,12 +187,12 @@ export default function DashboardHub() {
         </div>
 
         {/* ── Danas ── */}
-        <DanasCard danas={danas} loadError={loadError} />
+        <DanasCard danas={danas} loadError={loadError} ponudiStandard={planResolved && !isPaid} />
 
         {/* ── Quick stats ── */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, margin: '14px 0 22px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${isPaid ? 3 : 2}, 1fr)`, gap: 12, margin: '14px 0 22px' }}>
           <Stat label="Napredak plana" value={plan ? `${planPct}%` : '—'} color={plan ? progressColor(planPct) : 'var(--muted)'} />
-          <Stat label="Streak" value={`${streak} 🔥`} color="var(--gold)" />
+          {isPaid && <Stat label="Streak" value={`${streak} 🔥`} color="var(--gold)" />}
           <Stat label={ispit ? 'Dana do ispita' : 'Dana do mature'} value={daysLeft} color={daysLeft < 30 ? '#f87171' : 'var(--blue)'} />
         </div>
 
@@ -302,8 +302,8 @@ export default function DashboardHub() {
 }
 
 /* ─── Podkomponente ─── */
-function DanasCard({ danas, loadError }) {
-  const { stanje, zadaci } = danas
+function DanasCard({ danas, loadError, ponudiStandard }) {
+  const { stanje, zadaci, temaUzStandard } = danas
   const poruka = loadError
     ? 'Dio podataka nije učitan, pa prijedlog možda nije potpun. Osvježi stranicu.'
     : stanje === 'odradeno'
@@ -341,6 +341,11 @@ function DanasCard({ danas, loadError }) {
             </li>
           ))}
         </ol>
+      )}
+      {ponudiStandard && temaUzStandard && (
+        <Link href="/pro?plan=starter&from=discere-results" style={{ display: 'block', marginTop: 12, padding: '12px 0', fontSize: 13, lineHeight: 1.5, color: 'var(--muted)', textDecoration: 'none' }}>
+          {temaUzStandard}: tvoji rezultati pokazuju najslabiju temu. <strong style={{ color: 'var(--blue)' }}>Vidi je uz Standard →</strong>
+        </Link>
       )}
     </section>
   )
