@@ -17,7 +17,7 @@ vi.mock('@/lib/supabase/client', () => ({
     from: (tablica) => {
       const data = ({ progress_log: stanje.log, sim_progress: stanje.ispiti })[tablica] ?? []
       const upit = {
-        select: () => upit, eq: () => upit, order: () => upit, limit: () => upit, gte: () => upit,
+        select: () => upit, eq: () => upit, neq: () => ({ ...upit, order: () => ({ limit: async () => ({ data: [], error: null }) }) }), order: () => upit, limit: () => upit, gte: () => upit,
         maybeSingle: async () => ({ data: null, error: null }),
         then: (ok, ne) => Promise.resolve({ data, error: null }).then(ok, ne),
       }

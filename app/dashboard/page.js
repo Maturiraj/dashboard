@@ -13,6 +13,9 @@ import { sastaviDanas, datumRijecima, brojDana } from '@/lib/dashboard/danas'
 import { isoDan, sljedeciRok } from '@/lib/dashboard/ispiti'
 import { odabraniPredmeti, tjedniIzbora, uIzboru } from '@/lib/dashboard/izbor'
 import { nizDana } from '@/lib/dashboard/niz'
+import { ucitajPokusaje } from '@/lib/dashboard/pokusaji'
+import { sastaviPonovi } from '@/lib/dashboard/ponovi'
+import PonoviCard from '@/components/dashboard/PonoviCard'
 import ProBlur from '@/components/dashboard/ProBlur'
 import { isAiEndpointsEnabled, isGameModeEnabled } from '@/lib/config/featureFlags'
 
@@ -35,6 +38,7 @@ export default function DashboardHub() {
   const [weeks, setWeeks] = useState([])
   const [progressLog, setProgressLog] = useState([])
   const [sims, setSims] = useState([])
+  const [vjezbe, setVjezbe] = useState([])
   const [chapters, setChapters] = useState([])
   const [zapisIzbora, setZapisIzbora] = useState(null)
   const [loadError, setLoadError] = useState(false)
@@ -86,12 +90,7 @@ export default function DashboardHub() {
 
       // Završeni ispiti: simulatori pišu jedan red po ispitu u sim_progress, a NE
       // u simulator_sessions. topic_breakdown nosi rezultat po temi.
-      const { data: simData, error: simError } = await supabase
-        .from('sim_progress')
-        .select('subject, pct, correct, total, topic_breakdown, created_at')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false })
-        .limit(60)
+      const { ispiti: simData, ostalo: vjezbeData, error: simError } = await ucitajPokusaje(supabase, user.id)
 
       // Napredak skripti (nezavršena poglavlja)
       const { data: chapterData, error: chapterError } = await supabase
@@ -112,7 +111,8 @@ export default function DashboardHub() {
       setWeeks(tjedniIzbora(odabraniPredmeti({ plan: planData }), weeksData))
       setZapisIzbora(configData?.subjects ?? null)
       setProgressLog(logData || [])
-      setSims(simData || [])
+      setSims(simData)
+      setVjezbe(vjezbeData)
       setLoadError(Boolean(planError || weeksError || simError || chapterError || configError))
       setChapters(chapterData || [])
       setLoading(false)
@@ -130,7 +130,7 @@ export default function DashboardHub() {
     return Math.round((weeks.filter(w => w.completed).length / weeks.length) * 100)
   }, [weeks])
 
-  const streak = useMemo(() => nizDana({ zapisi: progressLog, ispiti: sims }), [progressLog, sims])
+  const streak = useMemo(() => nizDana({ zapisi: progressLog, ispiti: [...sims, ...vjezbe] }), [progressLog, sims, vjezbe])
 
   const resumeChapter = useMemo(() => {
     const inProgress = chapters.filter(c => c.progress_pct > 0 && c.progress_pct < 100 && uIzboru(izbor, c.subject))
@@ -146,6 +146,10 @@ export default function DashboardHub() {
   const danas = useMemo(
     () => sastaviDanas({ plan, tjedni: weeks, pokusaji: sims, poglavlja: chapters, zapisIzbora, razradaTema: isPaid }),
     [plan, weeks, sims, chapters, zapisIzbora, isPaid],
+  )
+  const ponovi = useMemo(
+    () => (danas.stanje === 'ispiti_prosli' ? [] : sastaviPonovi({ pokusaji: [...sims, ...vjezbe], izbor })),
+    [danas.stanje, sims, vjezbe, izbor],
   )
   const ispit = danas.sljedeciIspit
   const daysLeft = ispit ? ispit.dana : daysUntil(MATURA_DATE)
@@ -197,6 +201,7 @@ export default function DashboardHub() {
 
         {/* ── Danas ── */}
         <DanasCard danas={danas} loadError={loadError} ponudiStandard={planResolved && !isPaid} />
+        <PonoviCard predmeti={ponovi} />
 
         {/* ── Quick stats ── */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, margin: '14px 0 22px' }}>
