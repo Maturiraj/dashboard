@@ -119,15 +119,18 @@ export default function DashboardHub() {
   }, [weeks])
 
   const streak = useMemo(() => {
-    const dates = new Set(progressLog.map(l => l.logged_date))
+    // Dan učenja je dan s unosom u planu ili s riješenim ispitom.
+    const dates = new Set([...progressLog.map(l => l.logged_date), ...sims.map(s => isoDan(s.created_at))])
     let s = 0
     const d = new Date()
+    // Niz traje do kraja dana: dok danas još nema učenja, broji se do jučer.
+    if (!dates.has(isoDan(d))) d.setDate(d.getDate() - 1)
     while (dates.has(isoDan(d))) {
       s++
       d.setDate(d.getDate() - 1)
     }
     return s
-  }, [progressLog])
+  }, [progressLog, sims])
 
   const resumeChapter = useMemo(() => {
     const inProgress = chapters.filter(c => c.progress_pct > 0 && c.progress_pct < 100)
