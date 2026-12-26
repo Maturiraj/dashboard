@@ -11,6 +11,7 @@ import { useAuth } from '@/lib/hooks/useAuth'
 import { MATURA_DATE, getGreeting, daysUntil, progressColor, card } from '@/lib/dashboard/helpers'
 import { sastaviDanas, datumRijecima, brojDana } from '@/lib/dashboard/danas'
 import { isoDan, sljedeciRok } from '@/lib/dashboard/ispiti'
+import { odabraniPredmeti, tjedniIzbora, uIzboru } from '@/lib/dashboard/izbor'
 import { nizDana } from '@/lib/dashboard/niz'
 import ProBlur from '@/components/dashboard/ProBlur'
 import { isAiEndpointsEnabled, isGameModeEnabled } from '@/lib/config/featureFlags'
@@ -35,6 +36,7 @@ export default function DashboardHub() {
   const [progressLog, setProgressLog] = useState([])
   const [sims, setSims] = useState([])
   const [chapters, setChapters] = useState([])
+  const [zapisIzbora, setZapisIzbora] = useState(null)
   const [loadError, setLoadError] = useState(false)
   const [loading, setLoading] = useState(true)
 
@@ -98,12 +100,20 @@ export default function DashboardHub() {
         .eq('user_id', user.id)
         .order('updated_at', { ascending: false })
 
+      // Predmeti koje učenik polaže (vrijede kad nema aktivnog plana)
+      const { data: configData, error: configError } = await supabase
+        .from('checklist_config')
+        .select('subjects')
+        .eq('user_id', user.id)
+        .maybeSingle()
+
       if (cancelled) return
       setPlan(planData || null)
-      setWeeks(weeksData)
+      setWeeks(tjedniIzbora(odabraniPredmeti({ plan: planData }), weeksData))
+      setZapisIzbora(configData?.subjects ?? null)
       setProgressLog(logData || [])
       setSims(simData || [])
-      setLoadError(Boolean(planError || weeksError || simError || chapterError))
+      setLoadError(Boolean(planError || weeksError || simError || chapterError || configError))
       setChapters(chapterData || [])
       setLoading(false)
     }
@@ -112,6 +122,7 @@ export default function DashboardHub() {
   }, [user]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ─── Derivacije ─── */
+  const izbor = useMemo(() => odabraniPredmeti({ plan, zapis: zapisIzbora }), [plan, zapisIzbora])
   const nextWeek = useMemo(() => weeks.find(w => !w.completed) || null, [weeks])
 
   const planPct = useMemo(() => {
@@ -122,19 +133,19 @@ export default function DashboardHub() {
   const streak = useMemo(() => nizDana({ zapisi: progressLog, ispiti: sims }), [progressLog, sims])
 
   const resumeChapter = useMemo(() => {
-    const inProgress = chapters.filter(c => c.progress_pct > 0 && c.progress_pct < 100)
+    const inProgress = chapters.filter(c => c.progress_pct > 0 && c.progress_pct < 100 && uIzboru(izbor, c.subject))
     if (!inProgress.length) return null
     return inProgress.reduce((a, b) => (b.progress_pct > a.progress_pct ? b : a))
-  }, [chapters])
+  }, [chapters, izbor])
 
-  const lastSim = sims[0] ?? null
+  const lastSim = sims.find(s => uIzboru(izbor, s.subject)) ?? null
   const simPct = lastSim ? (lastSim.pct ?? 0) : null
 
   // Rezultat po temi dio je razrade uz Standard; besplatni korisnik dobiva
   // iste zadatke s rezultatom po predmetu.
   const danas = useMemo(
-    () => sastaviDanas({ plan, tjedni: weeks, pokusaji: sims, poglavlja: chapters, razradaTema: isPaid }),
-    [plan, weeks, sims, chapters, isPaid],
+    () => sastaviDanas({ plan, tjedni: weeks, pokusaji: sims, poglavlja: chapters, zapisIzbora, razradaTema: isPaid }),
+    [plan, weeks, sims, chapters, zapisIzbora, isPaid],
   )
   const ispit = danas.sljedeciIspit
   const daysLeft = ispit ? ispit.dana : daysUntil(MATURA_DATE)
@@ -171,6 +182,12 @@ export default function DashboardHub() {
               {ispit
                 ? <>Sljedeći ispit: <strong style={{ color: 'var(--text)' }}>{ispit.naziv}</strong>, {datumRijecima(ispit.datum)}, za {brojDana(ispit.dana)}.</>
                 : <>Do mature: <strong style={{ color: 'var(--text)' }}>{brojDana(daysLeft)}</strong>.</>}
+            </p>
+            <p style={{ color: 'var(--muted)', fontSize: 13, lineHeight: 1.6, marginTop: 4 }}>
+              {izbor.length > 0 && <>Polažeš: {izbor.map(p => (p.razina ? `${p.naziv} ${p.razina}` : p.naziv)).join(', ')}. </>}
+              <Link href="/plan-ucenja" style={{ display: 'inline-block', padding: '6px 0', color: 'var(--blue)', fontWeight: 700, textDecoration: 'none' }}>
+                {izbor.length > 0 ? 'Promijeni predmete' : 'Odaberi predmete koje polažeš'}
+              </Link>
             </p>
           </div>
           <span style={{ fontSize: 12, fontWeight: 700, color: tierColor, background: `${tierColor}22`, border: `1px solid ${tierColor}44`, borderRadius: 999, padding: '5px 12px' }}>
