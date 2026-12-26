@@ -11,6 +11,7 @@ import { useAuth } from '@/lib/hooks/useAuth'
 import { MATURA_DATE, getGreeting, daysUntil, progressColor, card } from '@/lib/dashboard/helpers'
 import { sastaviDanas, datumRijecima, brojDana } from '@/lib/dashboard/danas'
 import { isoDan, sljedeciRok } from '@/lib/dashboard/ispiti'
+import { nizDana } from '@/lib/dashboard/niz'
 import ProBlur from '@/components/dashboard/ProBlur'
 import { isAiEndpointsEnabled, isGameModeEnabled } from '@/lib/config/featureFlags'
 
@@ -118,16 +119,7 @@ export default function DashboardHub() {
     return Math.round((weeks.filter(w => w.completed).length / weeks.length) * 100)
   }, [weeks])
 
-  const streak = useMemo(() => {
-    const dates = new Set(progressLog.map(l => l.logged_date))
-    let s = 0
-    const d = new Date()
-    while (dates.has(isoDan(d))) {
-      s++
-      d.setDate(d.getDate() - 1)
-    }
-    return s
-  }, [progressLog])
+  const streak = useMemo(() => nizDana({ zapisi: progressLog, ispiti: sims }), [progressLog, sims])
 
   const resumeChapter = useMemo(() => {
     const inProgress = chapters.filter(c => c.progress_pct > 0 && c.progress_pct < 100)
