@@ -190,9 +190,9 @@ export default function DashboardHub() {
         <DanasCard danas={danas} loadError={loadError} ponudiStandard={planResolved && !isPaid} />
 
         {/* ── Quick stats ── */}
-        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${isPaid ? 3 : 2}, 1fr)`, gap: 12, margin: '14px 0 22px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, margin: '14px 0 22px' }}>
           <Stat label="Napredak plana" value={plan ? `${planPct}%` : '—'} color={plan ? progressColor(planPct) : 'var(--muted)'} />
-          {isPaid && <Stat label="Streak" value={`${streak} 🔥`} color="var(--gold)" />}
+          <Stat label="Streak" value={`${streak} 🔥`} color="var(--gold)" />
           <Stat label={ispit ? 'Dana do ispita' : 'Dana do mature'} value={daysLeft} color={daysLeft < 30 ? '#f87171' : 'var(--blue)'} />
         </div>
 
