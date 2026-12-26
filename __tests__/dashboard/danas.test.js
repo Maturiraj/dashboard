@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { sastaviDanas } from '@/lib/dashboard/danas'
+import { odabraniPredmeti, tjedniIzbora } from '@/lib/dashboard/izbor'
 import { danIspita, isoDan, sljedeciRok } from '@/lib/dashboard/ispiti'
 import { getNextMaturaDate } from '@/lib/dashboard/helpers'
 import { najslabijaTema, nazivTeme } from '@/lib/dashboard/teme'
@@ -162,5 +163,40 @@ describe('službeni datumi', () => {
     expect(sljedeciRok('2027-02-15').datum).toBe('2027-02-15')
     expect(sljedeciRok('2027-02-16').naziv).toBe('Privremeni rezultati:')
     expect(sljedeciRok('2028-01-01')).toBeNull()
+  })
+})
+
+describe('samo predmeti koje učenik polaže', () => {
+  it('bez plana i rezultata zadaci dolaze iz izbora', () => {
+    const r = sastaviDanas({ sada: SADA, zapisIzbora: ['hrv', 'mat', 'mat:B', 'kem'] })
+    expect(r.zadaci.map(z => z.predmet).sort()).toEqual(['hrv', 'kem', 'mat'])
+    expect(r.sljedeciIspit.predmet).toBe('kem')
+  })
+
+  it('rezultat iz predmeta koji učenik ne polaže ne stvara zadatak', () => {
+    const r = sastaviDanas({ sada: SADA, zapisIzbora: ['hrv', 'mat'], pokusaji: [pokusaj('soc', 5), pokusaj('mat', 60)] })
+    expect(r.zadaci.some(z => z.predmet === 'soc')).toBe(false)
+  })
+
+  it('aktivni plan ima prednost pred izborom iz checkliste', () => {
+    const r = sastaviDanas({ sada: SADA, plan: plan(MAT), tjedni: [], zapisIzbora: ['hrv', 'kem'] })
+    expect([...new Set(r.zadaci.map(z => z.predmet))]).toEqual(['mat'])
+  })
+
+  it('zadana vrijednost baze nije izbor', () => {
+    expect(odabraniPredmeti({ zapis: ['hrv'] })).toEqual([])
+    expect(sastaviDanas({ sada: SADA, zapisIzbora: ['hrv'], pokusaji: [pokusaj('soc', 40)] }).zadaci[0].predmet).toBe('soc')
+  })
+
+  it('čita razinu iz plana i iz zapisa', () => {
+    expect(odabraniPredmeti({ plan: { subjects: [{ id: 'matb' }, { id: 'nje', razina: 'A' }] } }).map(p => p.id + p.razina)).toEqual(['matB', 'njeA'])
+    expect(odabraniPredmeti({ zapis: ['mat', 'mat:A', 'kem', 'xyz', null] }).map(p => p.id + p.razina)).toEqual(['matA', 'kemnull'])
+  })
+
+  it('tjedni maknutog predmeta se ne prikazuju, a teme tjedna se skraćuju', () => {
+    const izbor = odabraniPredmeti({ plan: plan(KEM) })
+    expect(tjedniIzbora(izbor, [tjedan(1, MAT), tjedan(2, KEM), tjedan(3, { id: 'Svi predmeti', name: 'Svi predmeti' })]).map(t => t.week_num)).toEqual([2, 3])
+    const r = sastaviDanas({ sada: SADA, plan: plan(KEM), tjedni: [tjedan(1, KEM, false, 'Kiseline · Soli · Baze')] })
+    expect(r.zadaci.find(z => z.vrsta === 'plan').naslov).toBe('Kemija: Kiseline (i još 2)')
   })
 })
