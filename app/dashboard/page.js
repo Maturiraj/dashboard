@@ -4,10 +4,13 @@
 // Linka u postojeće sekcije — NE duplicira plan kalendar/heatmapu.
 // ─────────────────────────────────────────────────────────────────────────────
 import { useState, useEffect, useMemo } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { useAuth } from '@/lib/hooks/useAuth'
 import { MATURA_DATE, getGreeting, daysUntil, progressColor, card } from '@/lib/dashboard/helpers'
+import { sastaviDanas, datumRijecima, brojDana } from '@/lib/dashboard/danas'
+import { isoDan, sljedeciRok } from '@/lib/dashboard/ispiti'
 import ProBlur from '@/components/dashboard/ProBlur'
 import { isAiEndpointsEnabled, isGameModeEnabled } from '@/lib/config/featureFlags'
 
@@ -29,8 +32,9 @@ export default function DashboardHub() {
   const [plan, setPlan] = useState(null)
   const [weeks, setWeeks] = useState([])
   const [progressLog, setProgressLog] = useState([])
-  const [lastSim, setLastSim] = useState(null)
+  const [sims, setSims] = useState([])
   const [chapters, setChapters] = useState([])
+  const [loadError, setLoadError] = useState(false)
   const [loading, setLoading] = useState(true)
 
   /* ─── Auth guard (defense-in-depth; proxy.js je primarni) ─── */
@@ -46,7 +50,7 @@ export default function DashboardHub() {
       setLoading(true)
 
       // Aktivni plan
-      const { data: planData } = await supabase
+      const { data: planData, error: planError } = await supabase
         .from('study_plans')
         .select('*')
         .eq('user_id', user.id)
@@ -57,13 +61,15 @@ export default function DashboardHub() {
 
       // Tjedni plana
       let weeksData = []
+      let weeksError = null
       if (planData) {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from('plan_weeks')
           .select('*')
           .eq('plan_id', planData.id)
           .order('week_num', { ascending: true })
         weeksData = data || []
+        weeksError = error
       }
 
       // Progress log (zadnjih 60 dana — za streak)
@@ -73,28 +79,19 @@ export default function DashboardHub() {
         .from('progress_log')
         .select('logged_date')
         .eq('user_id', user.id)
-        .gte('logged_date', from.toISOString().split('T')[0])
+        .gte('logged_date', isoDan(from))
 
-      // Zadnja završena simulator sesija — simulatori pišu u sim_progress
-      // (jedan red po završenom ispitu), a NE u simulator_sessions. Mapiramo
-      // stupce na oblik koji ostatak UI-a očekuje (score/correct_count/…).
-      const { data: simRow } = await supabase
+      // Završeni ispiti: simulatori pišu jedan red po ispitu u sim_progress, a NE
+      // u simulator_sessions. topic_breakdown nosi rezultat po temi.
+      const { data: simData, error: simError } = await supabase
         .from('sim_progress')
-        .select('subject, pct, correct, total, created_at')
+        .select('subject, pct, correct, total, topic_breakdown, created_at')
         .eq('user_id', user.id)
         .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle()
-      const simData = simRow ? {
-        subject: simRow.subject,
-        score: simRow.pct,
-        correct_count: simRow.correct,
-        total_questions: simRow.total,
-        finished_at: simRow.created_at,
-      } : null
+        .limit(60)
 
       // Napredak skripti (nezavršena poglavlja)
-      const { data: chapterData } = await supabase
+      const { data: chapterData, error: chapterError } = await supabase
         .from('chapter_progress')
         .select('subject, chapter, progress_pct, updated_at')
         .eq('user_id', user.id)
@@ -104,7 +101,8 @@ export default function DashboardHub() {
       setPlan(planData || null)
       setWeeks(weeksData)
       setProgressLog(logData || [])
-      setLastSim(simData || null)
+      setSims(simData || [])
+      setLoadError(Boolean(planError || weeksError || simError || chapterError))
       setChapters(chapterData || [])
       setLoading(false)
     }
@@ -124,7 +122,7 @@ export default function DashboardHub() {
     const dates = new Set(progressLog.map(l => l.logged_date))
     let s = 0
     const d = new Date()
-    while (dates.has(d.toISOString().split('T')[0])) {
+    while (dates.has(isoDan(d))) {
       s++
       d.setDate(d.getDate() - 1)
     }
@@ -137,13 +135,18 @@ export default function DashboardHub() {
     return inProgress.reduce((a, b) => (b.progress_pct > a.progress_pct ? b : a))
   }, [chapters])
 
-  const simPct = lastSim
-    ? (lastSim.total_questions > 0
-        ? Math.round((lastSim.correct_count / lastSim.total_questions) * 100)
-        : (lastSim.score ?? 0))
-    : null
+  const lastSim = sims[0] ?? null
+  const simPct = lastSim ? (lastSim.pct ?? 0) : null
 
-  const daysLeft = daysUntil(MATURA_DATE)
+  // Rezultat po temi dio je razrade uz Standard; besplatni korisnik dobiva
+  // iste zadatke s rezultatom po predmetu.
+  const danas = useMemo(
+    () => sastaviDanas({ plan, tjedni: weeks, pokusaji: sims, poglavlja: chapters, razradaTema: isPaid }),
+    [plan, weeks, sims, chapters, isPaid],
+  )
+  const ispit = danas.sljedeciIspit
+  const daysLeft = ispit ? ispit.dana : daysUntil(MATURA_DATE)
+  const rok = sljedeciRok(isoDan(new Date()))
   const firstName = user?.user_metadata?.full_name?.split(' ')[0] || null
   const goPro = () => router.push('/pro')
 
@@ -173,7 +176,9 @@ export default function DashboardHub() {
               {getGreeting()}{firstName ? `, ${firstName}` : ''}.
             </h1>
             <p style={{ color: 'var(--muted)', fontSize: 14, marginTop: 6 }}>
-              Još <strong style={{ color: 'var(--text)' }}>{daysLeft}</strong> dana do mature. Evo što dalje.
+              {ispit
+                ? <>Sljedeći ispit: <strong style={{ color: 'var(--text)' }}>{ispit.naziv}</strong>, {datumRijecima(ispit.datum)}, za {brojDana(ispit.dana)}.</>
+                : <>Do mature: <strong style={{ color: 'var(--text)' }}>{brojDana(daysLeft)}</strong>.</>}
             </p>
           </div>
           <span style={{ fontSize: 12, fontWeight: 700, color: tierColor, background: `${tierColor}22`, border: `1px solid ${tierColor}44`, borderRadius: 999, padding: '5px 12px' }}>
@@ -181,14 +186,14 @@ export default function DashboardHub() {
           </span>
         </div>
 
-        {/* ── Što dalje danas (primarna CTA) ── */}
-        <PrimaryCard nextWeek={nextWeek} plan={plan} planPct={planPct} router={router} />
+        {/* ── Danas ── */}
+        <DanasCard danas={danas} loadError={loadError} />
 
         {/* ── Quick stats ── */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, margin: '14px 0 22px' }}>
-          <Stat label="Napredak plana" value={`${planPct}%`} color={progressColor(planPct)} />
+          <Stat label="Napredak plana" value={plan ? `${planPct}%` : '—'} color={plan ? progressColor(planPct) : 'var(--muted)'} />
           <Stat label="Streak" value={`${streak} 🔥`} color="var(--gold)" />
-          <Stat label="Do mature" value={`${daysLeft} dana`} color={daysLeft < 30 ? '#f87171' : 'var(--blue)'} />
+          <Stat label={ispit ? 'Dana do ispita' : 'Dana do mature'} value={daysLeft} color={daysLeft < 30 ? '#f87171' : 'var(--blue)'} />
         </div>
 
         {/* ── Grid kartica ── */}
@@ -265,6 +270,15 @@ export default function DashboardHub() {
             <CardCta label={resumeChapter ? 'Nastavi skriptu →' : 'Otvori skripte →'} />
           </HubCard>
 
+          {/* Checklist */}
+          <HubCard icon="✅" title="Checklist" accent="var(--teal)" onClick={() => router.push('/checklist')}>
+            <div style={{ fontSize: 13, color: 'var(--text)', fontWeight: 600 }}>
+              {rok ? `${rok.naziv} ${datumRijecima(rok.datum)}` : 'Prijave, dokumenti i rokovi'}
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>Sve što treba obaviti uz učenje, na jednom popisu.</div>
+            <CardCta label="Otvori checklist →" />
+          </HubCard>
+
           {/* AI Profesor (PRO) — sakriven dok AI_ENDPOINTS_ENABLED nije true */}
           {isAiEndpointsEnabled() && (isPro ? (
             <HubCard icon="🤖" title="AI Profesor" accent="var(--violet)" onClick={() => router.push('/ai-profesor')}>
@@ -288,35 +302,47 @@ export default function DashboardHub() {
 }
 
 /* ─── Podkomponente ─── */
-function PrimaryCard({ nextWeek, plan, planPct, router }) {
-  const noPlan = !plan
-  const done = plan && !nextWeek
-  const title = noPlan ? 'Kreiraj svoj plan učenja'
-    : done ? 'Sav plan je odrađen 🎉'
-    : `Nastavi: Tjedan ${nextWeek.week_num}`
-  const sub = noPlan ? 'Odaberi predmete i tempo — generiramo raspored do mature.'
-    : done ? 'Označi nove tjedne ili regeneriraj plan za sljedeću fazu.'
-    : `${nextWeek.subject_name} — ${nextWeek.topic}`
-  const cta = noPlan ? 'Kreiraj plan' : 'Otvori plan'
-  const target = noPlan ? '/plan-ucenja' : '/plan-ucenja/dashboard'
+function DanasCard({ danas, loadError }) {
+  const { stanje, zadaci } = danas
+  const poruka = loadError
+    ? 'Dio podataka nije učitan, pa prijedlog možda nije potpun. Osvježi stranicu.'
+    : stanje === 'odradeno'
+    ? 'Plan je odrađen, a zadnji rezultati su dobri. Danas nema obveznog zadatka.'
+    : stanje === 'ispiti_prosli'
+    ? 'Tvoji ispiti su prošli. Rokove rezultata i prigovora pronađi u terminima.'
+    : null
 
   return (
-    <div style={{ ...card, padding: '22px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 16, borderColor: 'rgba(75,123,255,.25)' }}>
-      <div style={{ minWidth: 0 }}>
-        <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--blue)', marginBottom: 6 }}>Što dalje danas</div>
-        <h2 style={{ fontFamily: 'var(--fh)', fontSize: 22, fontWeight: 900, margin: 0, color: 'var(--text)' }}>{title}</h2>
-        <p style={{ fontSize: 13, color: 'var(--muted)', marginTop: 4, maxWidth: 460 }}>{sub}</p>
-        {!noPlan && !done && (
-          <div style={{ marginTop: 10, maxWidth: 360 }}><Bar pct={planPct} /></div>
-        )}
-      </div>
-      <button onClick={() => router.push(target)} style={{
-        padding: '12px 22px', borderRadius: 12, border: 'none', flexShrink: 0,
-        background: 'linear-gradient(135deg,var(--blue),var(--violet))', color: '#fff',
-        fontSize: 14, fontWeight: 700, cursor: 'pointer', fontFamily: 'var(--fb)',
-        boxShadow: '0 8px 24px rgba(75,123,255,.3)',
-      }}>{cta} →</button>
-    </div>
+    <section aria-labelledby="danas-naslov" style={{ ...card, padding: '20px 18px', borderColor: 'rgba(75,123,255,.25)' }}>
+      <h2 id="danas-naslov" style={{ fontFamily: 'var(--fh)', fontSize: 22, fontWeight: 900, margin: '0 0 12px', color: 'var(--text)' }}>Danas</h2>
+      {poruka && (
+        <p role="status" style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.6, margin: zadaci.length ? '0 0 12px' : 0 }}>{poruka}</p>
+      )}
+      {!zadaci.length && !loadError && (
+        <Link href={stanje === 'ispiti_prosli' ? '/termini' : '/discere'} style={{ display: 'inline-block', marginTop: 12, padding: '12px 0', fontSize: 13, fontWeight: 700, color: 'var(--blue)', textDecoration: 'none' }}>
+          {stanje === 'ispiti_prosli' ? 'Otvori termine →' : 'Riješi još jedan ispit →'}
+        </Link>
+      )}
+      {zadaci.length > 0 && (
+        <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {zadaci.map((zadatak, i) => (
+            <li key={zadatak.id}>
+              <Link href={zadatak.href} style={{
+                display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '10px 16px', padding: '14px 16px', borderRadius: 16,
+                textDecoration: 'none', color: 'var(--text)', background: i === 0 ? 'rgba(75,123,255,.1)' : 'rgba(255,255,255,.03)',
+                border: `1px solid ${i === 0 ? 'rgba(75,123,255,.35)' : 'rgba(255,255,255,.08)'}`,
+              }}>
+                <span style={{ flex: '1 1 220px', minWidth: 0 }}>
+                  <span style={{ display: 'block', fontSize: 15, fontWeight: 700, lineHeight: 1.35 }}>{zadatak.naslov}</span>
+                  <span style={{ display: 'block', fontSize: 13, color: 'var(--muted)', lineHeight: 1.5, marginTop: 4 }}>{zadatak.razlog}</span>
+                </span>
+                <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--blue)', whiteSpace: 'nowrap' }}>{zadatak.akcija} →</span>
+              </Link>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
   )
 }
 
